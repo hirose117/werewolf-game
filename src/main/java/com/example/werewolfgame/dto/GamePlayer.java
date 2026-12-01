@@ -4,9 +4,9 @@ import lombok.Data;
 
 @Data
 public class GamePlayer {
-    private long playerId;
-    private long gameId;
-    private Long userId;
+    private long playerId;     // DB自動生成　→ 後からOptionsで受けとる
+    private long gameId;       // ゲーム識別用
+    private Long userId;       // ログインユーザ識別用
     private String name;
     private String role;       // 役職
     private Boolean isAlive;   // 生死判定
