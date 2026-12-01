@@ -4,6 +4,9 @@ import com.example.werewolfgame.dto.GamePlayer;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
 
 @Mapper
 public interface GamePlayerMapper {
@@ -12,5 +15,7 @@ public interface GamePlayerMapper {
     @Options(useGeneratedKeys = true, keyProperty = "playerId")
     void insertGamePlayer(GamePlayer gamePlayer);
 
-    //
+    // 特定ゲームの全プレイヤーの取得 (game_idを指定してから選択)
+    @Select("SELECT player_id, game_id, user_id, name, role, is_alive, suspicion FROM game_players WHERE game_id = #{gameId}")
+    List<GamePlayer> getGamePlayers(long gameId);
 }
