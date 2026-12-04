@@ -1,10 +1,7 @@
 package com.example.werewolfgame.mapper;
 
 import com.example.werewolfgame.dto.GamePlayer;
-import org.apache.ibatis.annotations.Insert;
-import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Options;
-import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.*;
 
 import java.util.List;
 
@@ -18,4 +15,8 @@ public interface GamePlayerMapper {
     // 特定ゲームの全プレイヤーの取得 (game_idを指定してから選択)
     @Select("SELECT player_id, game_id, user_id, name, role, is_alive, suspicion FROM game_players WHERE game_id = #{gameId}")
     List<GamePlayer> getGamePlayers(long gameId);
+
+    // 生死常態の更新　※襲撃／処刑 (Update)
+    @Update("UPDATE game_players SET is_alive = #{isAlive} WHERE player_id = #{playerId}")
+    void updateGamePlayer(GamePlayer gamePlayer);
 }
