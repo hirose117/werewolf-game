@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.*;
 
 import java.util.List;
 
+// プレイヤーの登録・更新
 @Mapper
 public interface GamePlayerMapper {
     // プレイヤーの追加
