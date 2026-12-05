@@ -17,6 +17,6 @@ public interface GamePlayerMapper {
     List<GamePlayer> getGamePlayers(long gameId);
 
     // 生死常態の更新　※襲撃／処刑 (Update)
-    @Update("UPDATE game_players SET is_alive = #{isAlive} WHERE player_id = #{playerId}")
+    @Update("UPDATE game_players SET is_alive = #{isAlive}, suspicion = #{suspicion} WHERE player_id = #{playerId}")
     void updateGamePlayer(GamePlayer gamePlayer);
 }
