@@ -8,7 +8,7 @@ public class GamePlayer {
     private long gameId;       // ゲーム識別用
     private Long userId;       // ログインユーザ識別用
     private String name;
-    private String role;       // 役職
+    private long roleId;       // 役職
     private Boolean isAlive;   // 生死判定
     private Integer suspicion; // 疑惑値
 }
