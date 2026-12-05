@@ -3,6 +3,7 @@ package com.example.werewolfgame.mapper;
 import com.example.werewolfgame.dto.Game;
 import org.apache.ibatis.annotations.*;
 
+// ゲーム部屋の登録・更新
 @Mapper
 public interface GameMapper {
     // 新しいゲームの作成 (Create)
