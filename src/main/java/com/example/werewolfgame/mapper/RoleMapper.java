@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.*;
 
 import java.util.List;
 
+// 役職データの取得
 @Mapper
 public interface RoleMapper {
     // 役職定義
