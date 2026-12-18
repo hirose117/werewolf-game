@@ -28,4 +28,9 @@ public class RoleRepository {
     public List<Role> findAllRoles() {
         return roleMapper.findAllRoles();
     }
+
+    // 1件取得
+    public Role findById(long id){
+        return roleMapper.findById(id);
+    }
 }

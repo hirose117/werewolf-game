@@ -20,4 +20,8 @@ public interface RoleMapper {
     // 全件取得
     @Select("SELECT role_id, role_name, team, description FROM roles ORDER BY role_id DESC")
     List<Role> findAllRoles();
+
+    // 1件取得（roleId指定による）
+    @Select("SELECT role_id, role_name, team, description FROM roles WHERE role_id = #{roleId}")
+    Role findById(long id);
 }
