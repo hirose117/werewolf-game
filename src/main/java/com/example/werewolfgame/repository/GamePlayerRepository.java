@@ -19,7 +19,8 @@ public class GamePlayerRepository {
         gamePlayerMapper.insertGamePlayer(gamePlayer);
     }
 
-    // 特定のプレイヤーを選択
+    // 特定のプレイヤーを選択（ゲーム単位。1ゲームに様々な役職、プレイヤーが存在）
+    // 全て選択と同意義
     public List<GamePlayer> getGamePlayers(long gameId){
         return gamePlayerMapper.getGamePlayers(gameId);
     }
