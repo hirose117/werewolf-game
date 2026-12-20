@@ -25,6 +25,11 @@ public class GamePlayerRepository {
         return gamePlayerMapper.getGamePlayers(gameId);
     }
 
+    // 参加ユーザを1件取得
+    public GamePlayer findByPlayerId(long playerId){
+        return gamePlayerMapper.findByPlayerId(playerId);
+    }
+
     // 生死状態の更新
     public void updateGamePlayer(GamePlayer gamePlayer){
         gamePlayerMapper.updateGamePlayer(gamePlayer);
