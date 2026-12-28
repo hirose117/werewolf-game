@@ -44,15 +44,17 @@ public class GameService {
     private final GameRepository gameRepository;
     private final GamePlayerRepository gamePlayerRepository;
     private final RoleRepository roleRepository;
+    private final GameRuleService gameRuleService;
     private final Random random = new Random();
 
     public GameService(
             GameRepository gameRepository,
             GamePlayerRepository gamePlayerRepository,
-            RoleRepository roleRepository) {
+            RoleRepository roleRepository, GameRuleService gameRuleService) {
         this.gameRepository = gameRepository;
         this.gamePlayerRepository = gamePlayerRepository;
         this.roleRepository = roleRepository;
+        this.gameRuleService = gameRuleService;
     }
 
     public Map<String, Object> getGameStatus(long gameId, long humanPlayerId) {
@@ -75,7 +77,7 @@ public class GameService {
 
         response.put("players", players);
         response.put("morningHistory", allGameLogsMap.getOrDefault(gameId, new ArrayList<>()));
-        response.put("winnerStatus", checkWinner(gameId));
+        response.put("winnerStatus", gameRuleService.checkWinner(gameId));
 
         GamePlayer myPlayer = findPlayerInGame(gameId, humanPlayerId);
         if (myPlayer == null) myPlayer = findHumanPlayer(players);
@@ -320,7 +322,7 @@ public class GameService {
         result.put("success", true);
         result.put("status", game.getStatus());
         result.put("meetingTurn", game.getMeetingTurn());
-        result.put("winnerStatus", checkWinner(gameId));
+        result.put("winnerStatus", gameRuleService.checkWinner(gameId));
 
         return result;
     }
@@ -538,7 +540,7 @@ public class GameService {
         List<String> logs = allGameLogsMap.computeIfAbsent(gameId, k -> new ArrayList<>());
         logs.add("⚖️ 【追放結果】" + executedName + " が村人の投票により追放されました。");
 
-        String winnerResult = checkWinner(gameId);
+        String winnerResult = gameRuleService.checkWinner(gameId);
 
         if ("（ゲーム継続）".equals(winnerResult)) {
             game.setStatus("NIGHT");
@@ -647,7 +649,7 @@ public class GameService {
             noVictimLastNightMap.put(gameId, true);
         }
 
-        String winnerStatus = checkWinner(gameId);
+        String winnerStatus = gameRuleService.checkWinner(gameId);
         result.put("winnerStatus", winnerStatus);
 
         if ("（ゲーム継続）".equals(winnerStatus)) {
@@ -719,7 +721,7 @@ public class GameService {
         long gameId = newGame.getGameId();
         clearGameMemory(gameId);
 
-        List<Long> roleIds = generateShuffledRoleIds(totalPlayers);
+        List<Long> roleIds = gameRuleService.generateShuffledRoleIds(totalPlayers);
 
         // プレイヤー（あなた）の作成
         GamePlayer human = new GamePlayer();
@@ -795,7 +797,7 @@ public class GameService {
 
         // try-catch を除去し、予期せぬエラーはそのまま上に投げる
         int maxLoop = 50;
-        while ("（ゲーム継続）".equals(checkWinner(gameId)) && maxLoop-- > 0) {
+        while ("（ゲーム継続）".equals(gameRuleService.checkWinner(gameId)) && maxLoop-- > 0) {
             String status = game.getStatus();
 
             if ("MORNING".equalsIgnoreCase(status)) {
@@ -810,7 +812,7 @@ public class GameService {
             game = gameRepository.selectGameByGameId(gameId);
         }
 
-        String finalWinner = checkWinner(gameId);
+        String finalWinner = gameRuleService.checkWinner(gameId);
         game.setStatus("FINISHED");
         gameRepository.updateGame(game);
 
@@ -836,7 +838,7 @@ public class GameService {
 
                 info.put(
                         "roleName",
-                        r != null ? convertRoleToJapanese(r.getRoleName()) : "不明"
+                        r != null ? gameRuleService.convertRoleToJapanese(r.getRoleName()) : "不明"
                 );
                 info.put(
                         "isAlive",
@@ -885,17 +887,6 @@ public class GameService {
         return valid.get(0);
     }
 
-    private String convertRoleToJapanese(String role) {
-        if (role == null) return "役職";
-        return switch (role.toUpperCase()) {
-            case "SEER", "FORTUNETELLER" -> "占い師";
-            case "BODYGUARD", "HUNTER", "KNIGHT" -> "騎士";
-            case "WEREWOLF" -> "人狼";
-            case "VILLAGER" -> "村人";
-            default -> role;
-        };
-    }
-
     private void applySuspicion(GamePlayer target, int amount) {
         if (target != null && Boolean.TRUE.equals(target.getIsAlive())) {
             int cur = target.getSuspicion() == null ? 0 : target.getSuspicion();
@@ -910,33 +901,6 @@ public class GameService {
             player.setIsAlive(false);
             gamePlayerRepository.updateGamePlayer(player);
         }
-    }
-
-    public String checkWinner(long gameId) {
-        List<GamePlayer> players = gamePlayerRepository.getGamePlayers(gameId);
-
-        int werewolfCount = 0;
-        int citizenCount = 0;
-
-        if (players != null) {
-            for (GamePlayer p : players) {
-                if (Boolean.TRUE.equals(p.getIsAlive())) {
-                    if (p.getRoleId() == WEREWOLF_ROLE_ID) {
-                        werewolfCount++;
-                    } else {
-                        citizenCount++;
-                    }
-                }
-            }
-        }
-
-        if (werewolfCount == 0) {
-            return "村人陣営の勝利！";
-        } else if (werewolfCount >= citizenCount) {
-            return "人狼陣営の勝利！";
-        }
-
-        return "（ゲーム継続）";
     }
 
     private GamePlayer findPlayerInGame(long gameId, long playerId) {
@@ -986,20 +950,5 @@ public class GameService {
             logger.warn("プレイヤーの役職判定中に例外が発生しました", e);
         }
         return false;
-    }
-
-    private List<Long> generateShuffledRoleIds(int totalPlayers) {
-        List<Long> roleIds = new ArrayList<>();
-        int werewolfCount = totalPlayers <= 6 ? 1 : 2;
-
-        for (int i = 0; i < werewolfCount; i++) roleIds.add(WEREWOLF_ROLE_ID);
-        if (totalPlayers >= 4) roleIds.add(SEER_ROLE_ID);
-        if (totalPlayers >= 5) roleIds.add(BODYGUARD_ROLE_ID);
-
-        while (roleIds.size() < totalPlayers) roleIds.add(VILLAGER_ROLE_ID);
-        while (roleIds.size() > totalPlayers) roleIds.remove(roleIds.size() - 1);
-
-        Collections.shuffle(roleIds);
-        return roleIds;
     }
 }
