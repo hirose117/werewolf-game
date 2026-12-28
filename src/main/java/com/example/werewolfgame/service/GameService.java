@@ -8,8 +8,6 @@ import com.example.werewolfgame.exception.InvalidGameStateException;
 import com.example.werewolfgame.repository.GamePlayerRepository;
 import com.example.werewolfgame.repository.GameRepository;
 import com.example.werewolfgame.repository.RoleRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,10 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class GameService {
 
-    private static final Logger logger = LoggerFactory.getLogger(GameService.class);
-
     private static final long WEREWOLF_ROLE_ID = 1L;
-    private static final long VILLAGER_ROLE_ID = 2L;
     private static final long SEER_ROLE_ID = 3L;
     private static final long BODYGUARD_ROLE_ID = 4L;
 
@@ -37,24 +32,23 @@ public class GameService {
     private final Map<Long, Boolean> noVictimLastNightMap = new ConcurrentHashMap<>();
     private final Map<Long, List<Long>> claimedSeersMap = new ConcurrentHashMap<>();
 
-    // その日に「かばった対象」「疑った対象」の記憶
-    private final Map<Long, Map<Long, Long>> dailySupportedMap = new ConcurrentHashMap<>();
-    private final Map<Long, Map<Long, Long>> dailySuspectedMap = new ConcurrentHashMap<>();
 
     private final GameRepository gameRepository;
     private final GamePlayerRepository gamePlayerRepository;
     private final RoleRepository roleRepository;
     private final GameRuleService gameRuleService;
+    private final GameAiService gameAiService;
     private final Random random = new Random();
 
     public GameService(
             GameRepository gameRepository,
             GamePlayerRepository gamePlayerRepository,
-            RoleRepository roleRepository, GameRuleService gameRuleService) {
+            RoleRepository roleRepository, GameRuleService gameRuleService, GameAiService gameAiService) {
         this.gameRepository = gameRepository;
         this.gamePlayerRepository = gamePlayerRepository;
         this.roleRepository = roleRepository;
         this.gameRuleService = gameRuleService;
+        this.gameAiService = gameAiService;
     }
 
     public Map<String, Object> getGameStatus(long gameId, long humanPlayerId) {
@@ -176,16 +170,18 @@ public class GameService {
                         boolean isSuspicious = (cpu.getSuspicion() != null && cpu.getSuspicion() >= 2);
                         if (!claimedSeers.contains(cpu.getPlayerId()) && ((game.getMeetingTurn() == 1 && random.nextInt(100) < 70) || isSuspicious)) {
                             claimedSeers.add(cpu.getPlayerId());
-                            GamePlayer divineTarget = findRandomTargetExcluding(players, cpu.getPlayerId(), false, gameId);
+                            GamePlayer divineTarget = gameAiService.findRandomTargetExcluding(
+                                    players, cpu.getPlayerId(), false,
+                                    divinedHistoryMap.getOrDefault(gameId, Collections.emptyList()));
                             if (divineTarget != null) {
                                 recordDivinedTarget(gameId, divineTarget.getPlayerId());
                                 boolean isBlack = isWerewolf(divineTarget);
                                 String res = isBlack ? "人狼" : "村人";
                                 currentTurnLogs.add("🔮 【" + cpu.getName() + "】「私が【占い師】です！昨夜【" + divineTarget.getName() + "】さんを占ったら【" + res + "】でした！」");
-                                handleCoReaction(gameId, cpu, divineTarget, isBlack, currentTurnLogs, players);
+                                gameAiService.handleCoReaction(gameId, cpu, divineTarget, isBlack, currentTurnLogs, players);
                             } else {
                                 currentTurnLogs.add("🔮 【" + cpu.getName() + "】「私が【占い師】です！」");
-                                handleCoReaction(gameId, cpu, null, false, currentTurnLogs, players);
+                                gameAiService.handleCoReaction(gameId, cpu, null, false, currentTurnLogs, players);
                             }
                         }
                     }
@@ -197,7 +193,7 @@ public class GameService {
                             GamePlayer guarded = guardedId != null ? findPlayerInGame(gameId, guardedId) : null;
                             String name = guarded != null ? guarded.getName() : "誰か";
                             currentTurnLogs.add("🛡️ 【" + cpu.getName() + "】「私が【騎士】です！昨夜【" + name + "】さんを守りました！」");
-                            handleCoReaction(gameId, cpu, guarded, false, currentTurnLogs, players);
+                            gameAiService.handleCoReaction(gameId, cpu, guarded, false, currentTurnLogs, players);
                         }
                     }
                     // 人狼CPUの騙りCO
@@ -205,12 +201,14 @@ public class GameService {
                         boolean isSuspicious = (cpu.getSuspicion() != null && cpu.getSuspicion() >= 2);
                         if (!claimedSeers.contains(cpu.getPlayerId()) && ((game.getMeetingTurn() == 1 && random.nextInt(100) < 30) || (isSuspicious && random.nextInt(100) < 40))) {
                             claimedSeers.add(cpu.getPlayerId());
-                            GamePlayer fakeTarget = findRandomTargetExcluding(players, cpu.getPlayerId(), true, gameId);
+                            GamePlayer fakeTarget = gameAiService.findRandomTargetExcluding(
+                                    players, cpu.getPlayerId(), true,
+                                    divinedHistoryMap.getOrDefault(gameId, Collections.emptyList()));
                             String fakeName = fakeTarget != null ? fakeTarget.getName() : "村人";
                             boolean isFakeBlack = random.nextBoolean();
                             String fakeRes = isFakeBlack ? "人狼" : "村人";
                             currentTurnLogs.add("🔮 【" + cpu.getName() + "】「私が【占い師】です！昨夜【" + fakeName + "】さんを占ったら【" + fakeRes + "】でした！」");
-                            handleCoReaction(gameId, cpu, fakeTarget, isFakeBlack, currentTurnLogs, players);
+                            gameAiService.handleCoReaction(gameId, cpu, fakeTarget, isFakeBlack, currentTurnLogs, players);
                         }
                     }
                 }
@@ -235,7 +233,7 @@ public class GameService {
                     } else {
                         currentTurnLogs.add("🔮 【あなた】「私が【占い師】です！」");
                     }
-                    handleCoReaction(gameId, me, null, false, currentTurnLogs, players);
+                    gameAiService.handleCoReaction(gameId, me, null, false, currentTurnLogs, players);
                 } else {
                     if (fakeTargetId > 0) {
                         GamePlayer target = findPlayerInGame(gameId, fakeTargetId);
@@ -247,10 +245,10 @@ public class GameService {
                         if (!fakes.contains(fakeTargetId)) fakes.add(fakeTargetId);
 
                         currentTurnLogs.add("🔮 【あなた】「昨夜【" + targetName + "】さんを占ったら【" + resJp + "】でした！」");
-                        handleCoReaction(gameId, me, target, isBlack, currentTurnLogs, players);
+                        gameAiService.handleCoReaction(gameId, me, target, isBlack, currentTurnLogs, players);
                     } else {
                         currentTurnLogs.add("🔮 【あなた】「私が【占い師】です！」");
-                        handleCoReaction(gameId, me, null, false, currentTurnLogs, players);
+                        gameAiService.handleCoReaction(gameId, me, null, false, currentTurnLogs, players);
                     }
                 }
 
@@ -260,12 +258,12 @@ public class GameService {
                     GamePlayer guardedPlayer = guardedId != null ? findPlayerInGame(gameId, guardedId) : null;
                     String guardedName = guardedPlayer != null ? guardedPlayer.getName() : "誰か";
                     currentTurnLogs.add("🛡️ 【あなた】「私が【騎士】です！昨夜【" + guardedName + "】さんを守り、犠牲者を防ぎました！」");
-                    handleCoReaction(gameId, me, guardedPlayer, false, currentTurnLogs, players);
+                    gameAiService.handleCoReaction(gameId, me, guardedPlayer, false, currentTurnLogs, players);
                 } else {
                     GamePlayer fakeTarget = fakeTargetId > 0 ? findPlayerInGame(gameId, fakeTargetId) : null;
                     String fakeName = fakeTarget != null ? fakeTarget.getName() : "誰か";
                     currentTurnLogs.add("🛡️ 【あなた】「私が【騎士】です！昨夜【" + fakeName + "】さんを守りました！」");
-                    handleCoReaction(gameId, me, fakeTarget, false, currentTurnLogs, players);
+                    gameAiService.handleCoReaction(gameId, me, fakeTarget, false, currentTurnLogs, players);
                 }
             }
         }
@@ -276,7 +274,7 @@ public class GameService {
         if (players != null) {
             for (GamePlayer cpu : players) {
                 if (!"あなた".equals(cpu.getName()) && Boolean.TRUE.equals(cpu.getIsAlive())) {
-                    addGeneralCpuSuspectLog(cpu, players, gameId, currentTurnLogs);
+                    gameAiService.addGeneralCpuSuspectLog(cpu, players, gameId, currentTurnLogs);
                 }
             }
         }
@@ -290,11 +288,11 @@ public class GameService {
             if (target != null && Boolean.TRUE.equals(target.getIsAlive())) {
                 if ("SUPPORT".equalsIgnoreCase(actionType)) {
                     // かばう処理（疑惑値 -1）
-                    applySuspicion(target, -1);
+                    gameAiService.applySuspicion(target, -1);
                     currentTurnLogs.add("🤝 【あなた】「【" + target.getName() + "】さんの発言は信頼できそうです。」（疑惑値 -1）");
                 } else {
                     // 疑う処理（疑惑値 +2：メリハリをつける）
-                    applySuspicion(target, 2);
+                    gameAiService.applySuspicion(target, 2);
                     currentTurnLogs.add("🗣️ 【あなた】「【" + target.getName() + "】さんの行動が怪しく見えます。」（疑惑値 +2）");
                 }
             }
@@ -325,146 +323,6 @@ public class GameService {
         result.put("winnerStatus", gameRuleService.checkWinner(gameId));
 
         return result;
-    }
-
-    /**
-     * CO発言および占い結果に対する他プレイヤーのリアクション処理
-     * 占い結果の真偽に関わらず、黒判定は疑惑値大幅UP（+4）、白判定は疑惑値DOWN（-3）を適用します。
-     */
-    private void handleCoReaction(long gameId, GamePlayer coPlayer, GamePlayer targetPlayer, boolean isBlack, List<String> currentTurnLogs, List<GamePlayer> players) {
-        if (players == null) return;
-
-        // 🔮 1. 占い結果が出された場合、対象者の疑惑値を強力に増減
-        if (targetPlayer != null && Boolean.TRUE.equals(targetPlayer.getIsAlive())) {
-            if (isBlack) {
-                // 黒出し（人狼判定）：疑惑値を一気に +4 増加
-                applySuspicion(targetPlayer, 4);
-                currentTurnLogs.add("🚨 占い結果により【" + targetPlayer.getName() + "】さんの疑惑値が大幅に上昇しました！（疑惑値 +4）");
-            } else {
-                // 白出し（村人判定）：疑惑値を -3 減少（安全圏へ）
-                applySuspicion(targetPlayer, -3);
-                currentTurnLogs.add("🛡️ 占い結果により【" + targetPlayer.getName() + "】さんの疑惑値が低下しました。（疑惑値 -3）");
-            }
-        }
-
-        // 2. COした占い師本人に対する周囲のリアクション記憶
-        Map<Long, Long> supportedMap = dailySupportedMap.computeIfAbsent(gameId, k -> new ConcurrentHashMap<>());
-        Map<Long, Long> suspectedMap = dailySuspectedMap.computeIfAbsent(gameId, k -> new ConcurrentHashMap<>());
-
-        for (GamePlayer p : players) {
-            if (p.getPlayerId() == coPlayer.getPlayerId() ||
-                    !Boolean.TRUE.equals(p.getIsAlive()) ||
-                    "あなた".equals(p.getName())) {
-                continue;
-            }
-
-            if (supportedMap.containsKey(p.getPlayerId()) || suspectedMap.containsKey(p.getPlayerId())) {
-                continue;
-            }
-
-            boolean isSupport = random.nextBoolean();
-            if (isSupport) {
-                supportedMap.put(p.getPlayerId(), coPlayer.getPlayerId());
-                currentTurnLogs.add("🤝 【" + p.getName() + "】「【" + coPlayer.getName() + "】さんの発言は信頼できそうです。」（信頼）");
-            } else {
-                suspectedMap.put(p.getPlayerId(), coPlayer.getPlayerId());
-                currentTurnLogs.add("🤨 【" + p.getName() + "】「【" + coPlayer.getName() + "】さんの主張には疑問があります。」（警戒）");
-            }
-        }
-    }
-
-    /**
-     * 一般議論フェーズにおけるCPUの行動ロジック（改善版）
-     * - 発言の確率化（50%）で毎ターンの全相殺を防止
-     * - 疑う場合は +2、かばう場合は -1
-     * - 疑惑値が高いプレイヤーへ議論を集中
-     */
-    private void addGeneralCpuSuspectLog(GamePlayer cpu, List<GamePlayer> players, long gameId, List<String> logs) {
-        // 3. 発言の確率化：毎ターン50%の確率でのみ発言し、相殺を防止
-        if (random.nextInt(100) >= 50) {
-            return;
-        }
-
-        Map<Long, Long> supportedMap = dailySupportedMap.computeIfAbsent(gameId, k -> new ConcurrentHashMap<>());
-        Map<Long, Long> suspectedMap = dailySuspectedMap.computeIfAbsent(gameId, k -> new ConcurrentHashMap<>());
-
-        Long supportTargetId = supportedMap.get(cpu.getPlayerId());
-        Long suspectTargetId = suspectedMap.get(cpu.getPlayerId());
-
-        if (supportTargetId != null) {
-            GamePlayer target = findPlayerInGame(gameId, supportTargetId);
-            if (target != null && Boolean.TRUE.equals(target.getIsAlive())) {
-                // ⚡ 1. 増減幅の変更（かばう: -1）
-                applySuspicion(target, -1);
-                logs.add("🤝 【" + cpu.getName() + "】「やはり【" + target.getName() + "】さんは信用できると思います。」（疑惑値 -1）");
-                return;
-            }
-        }
-
-        if (suspectTargetId != null) {
-            GamePlayer target = findPlayerInGame(gameId, suspectTargetId);
-            if (target != null && Boolean.TRUE.equals(target.getIsAlive())) {
-                // ⚡ 1. 増減幅の変更（疑う: +2）
-                applySuspicion(target, 2);
-                logs.add("🗣️ 【" + cpu.getName() + "】「依然として【" + target.getName() + "】さんの行動が怪しく見えます。」（疑惑値 +2）");
-                return;
-            }
-        }
-
-        List<GamePlayer> validTargets = new ArrayList<>();
-        for (GamePlayer p : players) {
-            if (Boolean.TRUE.equals(p.getIsAlive()) && p.getPlayerId() != cpu.getPlayerId()) {
-                validTargets.add(p);
-            }
-        }
-
-        if (validTargets.isEmpty()) return;
-
-        // 2. 疑惑値が高い人への議論の集中
-        long cpuTargetId = decideCpuVoteFromList(cpu, validTargets);
-        GamePlayer cpuTarget = findPlayerInGame(gameId, cpuTargetId);
-
-        if (cpuTarget != null && Boolean.TRUE.equals(cpuTarget.getIsAlive())) {
-            suspectedMap.put(cpu.getPlayerId(), cpuTarget.getPlayerId());
-            // ⚡ 1. 増減幅の変更（疑う: +2）
-            applySuspicion(cpuTarget, 2);
-            logs.add("🗣️ 【" + cpu.getName() + "】「【" + cpuTarget.getName() + "】さんの行動が怪しく見えます。」（疑惑値 +2）");
-        }
-    }
-
-    /**
-     * 疑惑値の高いプレイヤーを優先的に選択するロジック
-     */
-    private long decideCpuVoteFromList(GamePlayer cpu, List<GamePlayer> candidates) {
-        boolean isCpuWerewolf = isWerewolf(cpu);
-        List<GamePlayer> filtered = new ArrayList<>();
-
-        for (GamePlayer p : candidates) {
-            if (isCpuWerewolf && isWerewolf(p)) {
-                int targetSus = p.getSuspicion() == null ? 0 : p.getSuspicion();
-                if (targetSus < 3) continue; // 人狼同士は追放確実でなければかばう
-            }
-            filtered.add(p);
-        }
-
-        if (filtered.isEmpty()) filtered = candidates;
-
-        // 疑惑値が高い順にソート
-        filtered.sort((p1, p2) -> {
-            int s1 = p1.getSuspicion() == null ? 0 : p1.getSuspicion();
-            int s2 = p2.getSuspicion() == null ? 0 : p2.getSuspicion();
-            return Integer.compare(s2, s1);
-        });
-
-        int maxSus = filtered.get(0).getSuspicion() == null ? 0 : filtered.get(0).getSuspicion();
-        List<GamePlayer> topSuspects = new ArrayList<>();
-        for (GamePlayer p : filtered) {
-            int s = p.getSuspicion() == null ? 0 : p.getSuspicion();
-            if (s >= maxSus - 1) topSuspects.add(p);
-        }
-
-        Collections.shuffle(topSuspects);
-        return topSuspects.get(0).getPlayerId();
     }
 
     @Transactional
@@ -505,7 +363,7 @@ public class GameService {
                 if (Boolean.TRUE.equals(player.getIsAlive())) {
                     boolean isHuman = humanPlayer != null && player.getPlayerId() == humanPlayer.getPlayerId();
                     if (!isHuman) {
-                        long targetId = decideCpuVote(player, players);
+                        long targetId = gameAiService.decideCpuVote(player, players);
                         if (voteMap.containsKey(targetId)) {
                             voteMap.merge(targetId, 1, Integer::sum);
                         }
@@ -552,16 +410,6 @@ public class GameService {
         return executedName + " が追放されました。" + winnerResult;
     }
 
-    public long decideCpuVote(GamePlayer cpu, List<GamePlayer> allPlayers) {
-        List<GamePlayer> aliveOthers = new ArrayList<>();
-        for (GamePlayer p : allPlayers) {
-            if (Boolean.TRUE.equals(p.getIsAlive()) && p.getPlayerId() != cpu.getPlayerId()) {
-                aliveOthers.add(p);
-            }
-        }
-        return decideCpuVoteFromList(cpu, aliveOthers);
-    }
-
     @Transactional
     public Map<String, String> processNightActions(
             long gameId,
@@ -591,8 +439,8 @@ public class GameService {
                 gamePlayerRepository.updateGamePlayer(p);
             }
         }
-        dailySupportedMap.remove(gameId);
-        dailySuspectedMap.remove(gameId);
+        // 疑惑値を持ち越さない
+        gameAiService.clearDailyMemory(gameId);
 
         if (divineTargetId > 0) {
             GamePlayer divineTarget = findPlayerInGame(gameId, divineTargetId);
@@ -612,7 +460,10 @@ public class GameService {
         if (finalGuardTargetId <= 0) {
             GamePlayer aliveGuard = findAliveBodyguard(players);
             if (aliveGuard != null && !"あなた".equals(aliveGuard.getName())) {
-                finalGuardTargetId = decideCpuGuardTarget(aliveGuard, players, gameId);
+                List<Long> claimedSeers = claimedSeersMap.computeIfAbsent(gameId, k -> new ArrayList<>());
+                List<Long> divinedList = divinedHistoryMap.getOrDefault(gameId, new ArrayList<>());
+
+                finalGuardTargetId = gameAiService.decideCpuGuardTarget(aliveGuard, players, claimedSeers, divinedList);
             }
         }
         if (finalGuardTargetId > 0) {
@@ -623,7 +474,10 @@ public class GameService {
         if (finalAttackTargetId <= 0) {
             GamePlayer wolf = findAliveWerewolf(players);
             if (wolf != null) {
-                GamePlayer target = findRandomTargetExcluding(players, wolf.getPlayerId(), isWerewolf(wolf), gameId);
+                List<Long> divinedList = divinedHistoryMap.getOrDefault(gameId, new ArrayList<>());
+                // 人狼CPUの仲間誤射は避けつつも、ランダム選定の幅を広げる（または単に他プレイヤーを対象にする）
+                GamePlayer target = gameAiService.findRandomTargetExcluding(players, wolf.getPlayerId(), true, divinedList);
+
                 if (target != null) finalAttackTargetId = target.getPlayerId();
             }
         }
@@ -665,33 +519,6 @@ public class GameService {
         result.put("day", String.valueOf(game.getDay()));
 
         return result;
-    }
-
-    /**
-     * 騎士CPUの護衛選択ロジック
-     * 生きているCO済み占い師がいる場合、必ず最優先で保護します。
-     */
-    public long decideCpuGuardTarget(GamePlayer guard, List<GamePlayer> allPlayers, long gameId) {
-        List<Long> claimedSeers = claimedSeersMap.getOrDefault(gameId, new ArrayList<>());
-        List<GamePlayer> aliveSeers = new ArrayList<>();
-
-        for (GamePlayer p : allPlayers) {
-            if (Boolean.TRUE.equals(p.getIsAlive()) && p.getPlayerId() != guard.getPlayerId()) {
-                if (claimedSeers.contains(p.getPlayerId())) {
-                    aliveSeers.add(p);
-                }
-            }
-        }
-
-        // CO済み占い師がいる場合は最優先で護衛
-        if (!aliveSeers.isEmpty()) {
-            Collections.shuffle(aliveSeers);
-            return aliveSeers.get(0).getPlayerId();
-        }
-
-        // 誰もCOしていない場合はランダム護衛
-        GamePlayer randomTarget = findRandomTargetExcluding(allPlayers, guard.getPlayerId(), false, gameId);
-        return randomTarget != null ? randomTarget.getPlayerId() : guard.getPlayerId();
     }
 
     // クラスの定数として名前リストを定義
@@ -762,7 +589,7 @@ public class GameService {
 
         for (GamePlayer p : allPlayers) {
             if (p.getRoleId() == SEER_ROLE_ID) {
-                GamePlayer target = findRandomTargetExcluding(allPlayers, p.getPlayerId(), false, gameId);
+                GamePlayer target = gameAiService.findRandomTargetExcluding(allPlayers, p.getPlayerId(), false, Collections.emptyList());
                 if (target != null) {
                     recordDivinedTarget(gameId, target.getPlayerId());
                     String resStr = isWerewolf(target) ? "人狼" : "村人";
@@ -858,41 +685,11 @@ public class GameService {
         lastGuardedMap.remove(gameId);
         noVictimLastNightMap.remove(gameId);
         claimedSeersMap.remove(gameId);
-        dailySupportedMap.remove(gameId);
-        dailySuspectedMap.remove(gameId);
+        gameAiService.clearDailyMemory(gameId);
     }
 
     private void recordDivinedTarget(long gameId, long targetId) {
         divinedHistoryMap.computeIfAbsent(gameId, k -> new ArrayList<>()).add(targetId);
-    }
-
-    private GamePlayer findRandomTargetExcluding(List<GamePlayer> players, long myId, boolean isMeWerewolf, long gameId) {
-        List<GamePlayer> valid = new ArrayList<>();
-        List<Long> divinedList = divinedHistoryMap.getOrDefault(gameId, new ArrayList<>());
-
-        for (GamePlayer p : players) {
-            if (Boolean.TRUE.equals(p.getIsAlive()) && p.getPlayerId() != myId) {
-                if (isMeWerewolf && isWerewolf(p)) {
-                    continue;
-                }
-                if (!isMeWerewolf && divinedList.contains(p.getPlayerId())) {
-                    continue;
-                }
-                valid.add(p);
-            }
-        }
-
-        if (valid.isEmpty()) return null;
-        Collections.shuffle(valid);
-        return valid.get(0);
-    }
-
-    private void applySuspicion(GamePlayer target, int amount) {
-        if (target != null && Boolean.TRUE.equals(target.getIsAlive())) {
-            int cur = target.getSuspicion() == null ? 0 : target.getSuspicion();
-            target.setSuspicion(Math.max(0, cur + amount));
-            gamePlayerRepository.updateGamePlayer(target);
-        }
     }
 
     private void executePlayerInGame(long gameId, long playerId) {
@@ -920,6 +717,13 @@ public class GameService {
         return null;
     }
 
+    // 人狼判定は GameAiService と共通化し、GameService 内からも利用できるようにする
+    private boolean isWerewolf(GamePlayer player) {
+        return player != null
+                && (player.getRoleId() == WEREWOLF_ROLE_ID
+                || gameAiService.isWerewolf(player));
+    }
+
     private GamePlayer findAliveWerewolf(List<GamePlayer> players) {
         if (players == null) return null;
         for (GamePlayer p : players) {
@@ -934,21 +738,5 @@ public class GameService {
             if (p.getRoleId() == BODYGUARD_ROLE_ID && Boolean.TRUE.equals(p.getIsAlive())) return p;
         }
         return null;
-    }
-
-    private boolean isWerewolf(GamePlayer player) {
-        if (player == null) return false;
-        if (player.getRoleId() == WEREWOLF_ROLE_ID) return true;
-
-        try {
-            Role role = roleRepository.findById(player.getRoleId());
-            if (role != null) {
-                String name = role.getRoleName();
-                return "WEREWOLF".equalsIgnoreCase(name) || "人狼".equals(name);
-            }
-        } catch (Exception e) {
-            logger.warn("プレイヤーの役職判定中に例外が発生しました", e);
-        }
-        return false;
     }
 }
