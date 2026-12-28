@@ -1,7 +1,7 @@
+
 package com.example.werewolfgame.controller;
 
 import com.example.werewolfgame.service.GameService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,7 +13,7 @@ public class GameController {
 
     private final GameService gameService;
 
-    @Autowired
+    // 単一コンストラクタのため @Autowired は省略可能
     public GameController(GameService gameService) {
         this.gameService = gameService;
     }
@@ -37,10 +37,10 @@ public class GameController {
             @RequestParam long gameId,
             @RequestParam(defaultValue = "1") long humanPlayerId) {
 
-        Map<String, Object> status =
+        Map<String, Object> response =
                 gameService.getGameStatus(gameId, humanPlayerId);
 
-        return ResponseEntity.ok(status);
+        return ResponseEntity.ok(response);
     }
 
     // 3. 朝の議論進行 API
@@ -77,32 +77,44 @@ public class GameController {
 
         Map<String, String> result =
                 gameService.processNightActions(
-                        gameId, attackTargetId, guardTargetId, divineTargetId);
+                        gameId,
+                        attackTargetId,
+                        guardTargetId,
+                        divineTargetId);
 
         return ResponseEntity.ok(result);
     }
 
-    // 朝のプレイヤー対話（疑う / かばう）＆進行用 API
+    // 6. 朝のプレイヤー対話（疑う / かばう）＆進行 API
     @PostMapping("/suspect")
-    @ResponseBody
-    public Map<String, Object> suspectPlayer(
-            @RequestParam("gameId") long gameId,
-            @RequestParam(value = "targetPlayerId", defaultValue = "0") long targetPlayerId,
-            @RequestParam(value = "actionType", defaultValue = "SUSPECT") String actionType, // 👈 追加: "SUSPECT" または "SUPPORT"
-            @RequestParam(value = "coRole", required = false) String coRole,
-            @RequestParam(value = "fakeTargetId", defaultValue = "0") long fakeTargetId,
-            @RequestParam(value = "fakeResult", required = false) String fakeResult) {
+    public ResponseEntity<Map<String, Object>> suspectPlayer(
+            @RequestParam long gameId,
+            @RequestParam(defaultValue = "0") long targetPlayerId,
+            @RequestParam(defaultValue = "SUSPECT") String actionType,
+            @RequestParam(required = false) String coRole,
+            @RequestParam(defaultValue = "0") long fakeTargetId,
+            @RequestParam(required = false) String fakeResult) {
 
-        // interactPlayerAndAdvance を呼び出すように変更
-        return gameService.interactPlayerAndAdvance(
-                gameId, targetPlayerId, actionType, coRole, fakeTargetId, fakeResult);
+        Map<String, Object> response =
+                gameService.interactPlayerAndAdvance(
+                        gameId,
+                        targetPlayerId,
+                        actionType,
+                        coRole,
+                        fakeTargetId,
+                        fakeResult);
+
+        return ResponseEntity.ok(response);
     }
 
+    // 7. オートコンプリート API
     @PostMapping("/auto-complete")
-    public ResponseEntity<Map<String, Object>> suspectPlayer(
-            @RequestParam("gameId") long gameId) {
+    public ResponseEntity<Map<String, Object>> autoCompleteGame(
+            @RequestParam long gameId) {
 
-        Map<String, Object> result = gameService.autoCompleteGame(gameId);
-        return ResponseEntity.ok(result);
+        Map<String, Object> response =
+                gameService.autoCompleteGame(gameId);
+
+        return ResponseEntity.ok(response);
     }
 }

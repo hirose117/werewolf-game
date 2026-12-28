@@ -3,6 +3,8 @@ package com.example.werewolfgame.service;
 import com.example.werewolfgame.dto.Game;
 import com.example.werewolfgame.dto.GamePlayer;
 import com.example.werewolfgame.dto.Role;
+import com.example.werewolfgame.exception.GameNotFoundException;
+import com.example.werewolfgame.exception.InvalidGameStateException;
 import com.example.werewolfgame.repository.GamePlayerRepository;
 import com.example.werewolfgame.repository.GameRepository;
 import com.example.werewolfgame.repository.RoleRepository;
@@ -57,10 +59,9 @@ public class GameService {
         Map<String, Object> response = new HashMap<>();
         Game game = gameRepository.selectGameByGameId(gameId);
 
+        // 例外処理 ※404エラー
         if (game == null) {
-            response.put("success", false);
-            response.put("message", "ゲームが見つかりません。");
-            return response;
+            throw new GameNotFoundException(gameId);
         }
 
         response.put("gameId", gameId);
@@ -145,10 +146,14 @@ public class GameService {
         Map<String, Object> result = new HashMap<>();
         Game game = gameRepository.selectGameByGameId(gameId);
 
-        if (game == null || "FINISHED".equalsIgnoreCase(game.getStatus())) {
-            result.put("success", false);
-            result.put("message", "ゲームが終了しているか存在しません。");
-            return result;
+        // === 例外処理 ===
+        // 404エラー
+        if (game == null) {
+            throw new GameNotFoundException(gameId);
+        }
+        // 400エラー
+        if ("FINISHED".equalsIgnoreCase(game.getStatus())) {
+            throw new InvalidGameStateException("既にゲームは終了しています。");
         }
 
         List<GamePlayer> players = gamePlayerRepository.getGamePlayers(gameId);
@@ -464,8 +469,14 @@ public class GameService {
     public String processDayVotes(long gameId, long humanPlayerId, long humanTargetPlayerId) {
         Game game = gameRepository.selectGameByGameId(gameId);
 
-        if (game == null || !"DAY".equalsIgnoreCase(game.getStatus())) {
-            return "昼の投票フェーズではありません。";
+        // === 例外処理 ===
+        // 404エラー
+        if (game == null) {
+            throw new GameNotFoundException(gameId);
+        }
+        // 400エラー
+        if (!"DAY".equalsIgnoreCase(game.getStatus())) {
+            throw new InvalidGameStateException("昼の投票フェーズではありません。");
         }
 
         List<GamePlayer> players = gamePlayerRepository.getGamePlayers(gameId);
@@ -559,9 +570,14 @@ public class GameService {
         Map<String, String> result = new HashMap<>();
         Game game = gameRepository.selectGameByGameId(gameId);
 
-        if (game == null || !"NIGHT".equalsIgnoreCase(game.getStatus())) {
-            result.put("error", "夜の行動フェーズではありません。");
-            return result;
+        // === 例外処理 ===
+        // 404エラー
+        if (game == null) {
+            throw new GameNotFoundException(gameId);
+        }
+        // 400エラー
+        if (!"NIGHT".equalsIgnoreCase(game.getStatus())) {
+            throw new InvalidGameStateException("夜の行動フェーズではありません。");
         }
 
         List<GamePlayer> players = gamePlayerRepository.getGamePlayers(gameId);
@@ -676,16 +692,22 @@ public class GameService {
         return randomTarget != null ? randomTarget.getPlayerId() : guard.getPlayerId();
     }
 
+    // クラスの定数として名前リストを定義
+    private static final List<String> CPU_NAMES = List.of(
+            "アマテラス", "ニニギ", "イザナミ", "ツクヨミ", "スサノオ",
+            "オオクニ", "スクナ", "コトシロ", "クシナ", "サクヤ"
+    );
+
     @Transactional
     public Map<String, Object> createNewGame(int cpuCount, long humanPlayerId) {
-        Map<String, Object> response = new HashMap<>();
 
+        // === 例外処理 ===
+        // フロントのエラーのため、400エラー
         if (cpuCount < 1 || cpuCount > 19) {
-            response.put("success", false);
-            response.put("message", "CPU人数は1～19人で指定してください。");
-            return response;
+            throw new IllegalArgumentException("CPU人数は1～19人で指定してください。");
         }
 
+        Map<String, Object> response = new HashMap<>();
         int totalPlayers = cpuCount + 1;
         Game newGame = new Game();
         newGame.setDay(1);
@@ -699,6 +721,7 @@ public class GameService {
 
         List<Long> roleIds = generateShuffledRoleIds(totalPlayers);
 
+        // プレイヤー（あなた）の作成
         GamePlayer human = new GamePlayer();
         human.setGameId(gameId);
         human.setPlayerId(humanPlayerId);
@@ -708,11 +731,25 @@ public class GameService {
         human.setSuspicion(0);
         gamePlayerRepository.insertGamePlayer(human);
 
+        // CPU名前リストのシャッフル
+        List<String> shuffledNames = new ArrayList<>(CPU_NAMES);
+        Collections.shuffle(shuffledNames);
+
+        // CPUプレイヤーの作成
         for (int i = 1; i <= cpuCount; i++) {
             GamePlayer cpu = new GamePlayer();
             cpu.setGameId(gameId);
             cpu.setPlayerId(humanPlayerId + i);
-            cpu.setName("CPU " + i);
+
+            // 名前リストから順番に割り当て（10人を超える場合は番号付き）
+            String cpuName;
+            if (i <= shuffledNames.size()) {
+                cpuName = shuffledNames.get(i - 1);
+            } else {
+                cpuName = shuffledNames.get((i - 1) % shuffledNames.size()) + (i / shuffledNames.size() + 1);
+            }
+            cpu.setName(cpuName);
+
             cpu.setRoleId(roleIds.get(i));
             cpu.setIsAlive(true);
             cpu.setSuspicion(0);
@@ -749,48 +786,40 @@ public class GameService {
 
     @Transactional
     public Map<String, Object> autoCompleteGame(long gameId) {
-        Map<String, Object> result = new HashMap<>();
+        Game game = gameRepository.selectGameByGameId(gameId);
 
-        try {
-            Game game = gameRepository.selectGameByGameId(gameId);
-
-            if (game == null) {
-                result.put("success", false);
-                result.put("message", "ゲームが見つかりません。");
-                return result;
-            }
-
-            int maxLoop = 50;
-            while ("（ゲーム継続）".equals(checkWinner(gameId)) && maxLoop-- > 0) {
-                String status = game.getStatus();
-
-                if ("MORNING".equalsIgnoreCase(status)) {
-                    game.setStatus("DAY");
-                    gameRepository.updateGame(game);
-                } else if ("DAY".equalsIgnoreCase(status)) {
-                    processDayVotes(gameId, 0, 0);
-                } else if ("NIGHT".equalsIgnoreCase(status)) {
-                    processNightActions(gameId, 0, 0, 0);
-                }
-
-                game = gameRepository.selectGameByGameId(gameId);
-            }
-
-            String finalWinner = checkWinner(gameId);
-            game.setStatus("FINISHED");
-            gameRepository.updateGame(game);
-
-            List<GamePlayer> players = gamePlayerRepository.getGamePlayers(gameId);
-            result.put("success", true);
-            result.put("status", "FINISHED");
-            result.put("winnerStatus", finalWinner);
-            result.put("allPlayerRoles", buildFinalRolesList(players));
-
-        } catch (Exception e) {
-            logger.error("autoCompleteGame の処理中にエラーが発生しました", e);
-            result.put("success", false);
-            result.put("error", e.getMessage());
+        // 🚨 例外処理に置き換え
+        if (game == null) {
+            throw new GameNotFoundException(gameId);
         }
+
+        // try-catch を除去し、予期せぬエラーはそのまま上に投げる
+        int maxLoop = 50;
+        while ("（ゲーム継続）".equals(checkWinner(gameId)) && maxLoop-- > 0) {
+            String status = game.getStatus();
+
+            if ("MORNING".equalsIgnoreCase(status)) {
+                game.setStatus("DAY");
+                gameRepository.updateGame(game);
+            } else if ("DAY".equalsIgnoreCase(status)) {
+                processDayVotes(gameId, 0, 0);
+            } else if ("NIGHT".equalsIgnoreCase(status)) {
+                processNightActions(gameId, 0, 0, 0);
+            }
+
+            game = gameRepository.selectGameByGameId(gameId);
+        }
+
+        String finalWinner = checkWinner(gameId);
+        game.setStatus("FINISHED");
+        gameRepository.updateGame(game);
+
+        List<GamePlayer> players = gamePlayerRepository.getGamePlayers(gameId);
+        Map<String, Object> result = new HashMap<>();
+        result.put("success", true);
+        result.put("status", "FINISHED");
+        result.put("winnerStatus", finalWinner);
+        result.put("allPlayerRoles", buildFinalRolesList(players));
 
         return result;
     }
